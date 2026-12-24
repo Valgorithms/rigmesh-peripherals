@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.16)
+project(rigmesh_hid_bridge C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+if(WIN32)
+    add_executable(rigmesh_hid_bridge hid_bridge_win32.c)
+    if(MSVC)
+        target_compile_definitions(rigmesh_hid_bridge PRIVATE _CRT_SECURE_NO_WARNINGS)
+        target_compile_options(rigmesh_hid_bridge PRIVATE /W4)
+    else()
+        target_compile_options(rigmesh_hid_bridge PRIVATE -Wall -Wextra)
+    endif()
+    target_link_libraries(rigmesh_hid_bridge PRIVATE user32)
+else()
+    add_executable(rigmesh_hid_bridge hid_bridge_linux.c)
+    target_compile_options(rigmesh_hid_bridge PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+enable_testing()
+add_test(NAME hid_bridge_self_test COMMAND $<TARGET_FILE:rigmesh_hid_bridge> --dry-run --self-test)

@@ -1,0 +1,158 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Valgorithms\Rigmesh\Peripherals\Driver;
+
+use RuntimeException;
+use Valgorithms\Rigmesh\Peripherals\Model\HidEvent;
+use Valgorithms\Rigmesh\Peripherals\Model\InputEventKind;
+use Valgorithms\Rigmesh\Protocol\Enum\Provenance;
+
+/**
+ * Cross-OS process wrapper around the native C11 rigmesh_hid_bridge binary.
+ * Uses synchronous line-oriented pipes (proc_open with bypass_shell) and avoids POSIX-only APIs.
+ */
+final class NativeBridgeInjector implements InputInjectorInterface
+{
+    /** @var resource|null */
+    private $proc = null;
+
+    /** @var array<int, resource> */
+    private array $pipes = [];
+
+    /** @var list<string> */
+    private array $lastResponses = [];
+
+    public function __construct(
+        private readonly string $binaryPath,
+        private readonly bool $dryRun = true,
+    ) {
+    }
+
+    public function driverName(): string
+    {
+        return $this->dryRun ? 'native-hid-bridge-dry-run' : 'native-hid-bridge';
+    }
+
+    public function provenance(): Provenance
+    {
+        return $this->dryRun ? Provenance::Simulated : Provenance::Measured;
+    }
+
+    public function inject(HidEvent $event): void
+    {
+        $cmd = match ($event->kind) {
+            InputEventKind::KeyDown => "KEY_DOWN {$event->code}",
+            InputEventKind::KeyUp => "KEY_UP {$event->code}",
+            InputEventKind::PointerMoveRel => "MOVE_REL {$event->dx} {$event->dy}",
+            InputEventKind::PointerButton => ($event->pressed ? 'BTN_DOWN ' : 'BTN_UP ') . $event->code,
+            InputEventKind::PointerWheel => "WHEEL {$event->wheelX} {$event->wheelY}",
+            InputEventKind::GamepadState => sprintf(
+                'GAMEPAD %d %d %d %d %d %d %d %d',
+                $event->gamepadSlot,
+                $event->gamepadButtons,
+                $event->axes[0] ?? 0,
+                $event->axes[1] ?? 0,
+                $event->axes[2] ?? 0,
+                $event->axes[3] ?? 0,
+                $event->axes[4] ?? 0,
+                $event->axes[5] ?? 0,
+            ),
+            InputEventKind::ReleaseAll => 'RELEASE_ALL',
+            InputEventKind::PointerMoveAbs => "MOVE_REL {$event->dx} {$event->dy}",
+            InputEventKind::ClipboardSync => null,
+        };
+
+        if ($cmd === null) {
+            return;
+        }
+        $this->sendCommand($cmd);
+    }
+
+    public function releaseAll(): void
+    {
+        if (is_resource($this->proc)) {
+            $this->sendCommand('RELEASE_ALL');
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function lastResponses(): array
+    {
+        return $this->lastResponses;
+    }
+
+    public function close(): void
+    {
+        if (!is_resource($this->proc)) {
+            return;
+        }
+        @fwrite($this->pipes[0], "RELEASE_ALL\nQUIT\n");
+        @fflush($this->pipes[0]);
+        foreach ($this->pipes as $pipe) {
+            if (is_resource($pipe)) {
+                @fclose($pipe);
+            }
+        }
+        $this->pipes = [];
+        @proc_close($this->proc);
+        $this->proc = null;
+    }
+
+    private function sendCommand(string $line): void
+    {
+        $this->ensureStarted();
+        fwrite($this->pipes[0], $line . "\n");
+        fflush($this->pipes[0]);
+        $reply = fgets($this->pipes[1]);
+        if (!is_string($reply)) {
+            throw new RuntimeException('Native HID bridge closed stdout unexpectedly.');
+        }
+        $trimmed = trim($reply);
+        $this->lastResponses[] = $trimmed;
+        if (str_starts_with($trimmed, 'ERR')) {
+            throw new RuntimeException("Native HID bridge rejected command '{$line}': {$trimmed}");
+        }
+    }
+
+    private function ensureStarted(): void
+    {
+        if (is_resource($this->proc)) {
+            return;
+        }
+        if (!is_file($this->binaryPath)) {
+            throw new RuntimeException("Native HID bridge binary not found: {$this->binaryPath}");
+        }
+
+        $cmd = [$this->binaryPath];
+        if ($this->dryRun) {
+            $cmd[] = '--dry-run';
+        }
+        $pipes = [];
+        $proc = @proc_open(
+            $cmd,
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            null,
+            ['bypass_shell' => true],
+        );
+        if (!is_resource($proc)) {
+            throw new RuntimeException("Failed to start native HID bridge: {$this->binaryPath}");
+        }
+        $ready = trim((string) fgets($pipes[1]));
+        if (!str_starts_with($ready, 'READY')) {
+            $stderr = trim((string) stream_get_contents($pipes[2]));
+            foreach ($pipes as $p) {
+                @fclose($p);
+            }
+            @proc_close($proc);
+            throw new RuntimeException("Native HID bridge did not report READY (got '{$ready}'): {$stderr}");
+        }
+        $this->proc = $proc;
+        $this->pipes = $pipes;
+    }
+}

@@ -1,0 +1,32 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+foreach ([__DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../../autoload.php'] as $autoload) {
+    if (is_file($autoload)) {
+        require $autoload;
+        break;
+    }
+}
+
+use Valgorithms\Rigmesh\Peripherals\Driver\VirtualInputInjector;
+use Valgorithms\Rigmesh\Peripherals\FocusRouter;
+use Valgorithms\Rigmesh\Peripherals\PeripheralServer;
+use Valgorithms\Rigmesh\Security\SharePolicy;
+use Valgorithms\Rigmesh\Security\TrustStore;
+
+$cmd = $argv[1] ?? 'status';
+$server = new PeripheralServer(new VirtualInputInjector(), SharePolicy::localOnly(), new TrustStore());
+$router = new FocusRouter();
+
+$payload = match ($cmd) {
+    'topology' => $router->topologySummary(),
+    default => [
+        'schema' => 'rigmesh.peripherals.status.v1',
+        'status' => $server->status(),
+        'topology' => $router->topologySummary(),
+    ],
+};
+
+echo json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
