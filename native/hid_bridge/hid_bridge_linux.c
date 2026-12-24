@@ -130,6 +130,10 @@ static int run_self_test(void) {
         fprintf(stderr, "SELF_TEST_FAIL evdev mapping mismatch\n");
         return 1;
     }
+    if (st.noack != 0) {
+        fprintf(stderr, "SELF_TEST_FAIL expected noack=0 default\n");
+        return 1;
+    }
     st.keys[0x04] = 1;
     st.keys[0xE0] = 1;
     st.mouse_btns[0] = 1;
@@ -187,6 +191,10 @@ int main(int argc, char **argv) {
             int rel = release_all_inputs(&st, fd);
             printf("OK RELEASE_ALL released=%d\n", rel);
             fflush(stdout);
+        } else if (sscanf(line, "NOACK %d", &a) == 1) {
+            st.noack = a ? 1 : 0;
+            printf("OK NOACK=%d\n", st.noack);
+            fflush(stdout);
         } else if (sscanf(line, "KEY_DOWN %u", &code) == 1 && code < RM_MAX_HELD_KEYS) {
             uint16_t ev = rm_hid_to_linux_evdev((uint16_t) code);
             st.keys[code] = 1;
@@ -194,8 +202,10 @@ int main(int argc, char **argv) {
                 (void) emit_ev(fd, EV_KEY, ev, 1);
                 emit_syn(fd);
             }
-            printf("OK KEY_DOWN hid=%u evdev=%u\n", code, (unsigned int) ev);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK KEY_DOWN hid=%u evdev=%u\n", code, (unsigned int) ev);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "KEY_UP %u", &code) == 1 && code < RM_MAX_HELD_KEYS) {
             uint16_t ev = rm_hid_to_linux_evdev((uint16_t) code);
             st.keys[code] = 0;
@@ -203,16 +213,20 @@ int main(int argc, char **argv) {
                 (void) emit_ev(fd, EV_KEY, ev, 0);
                 emit_syn(fd);
             }
-            printf("OK KEY_UP hid=%u evdev=%u\n", code, (unsigned int) ev);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK KEY_UP hid=%u evdev=%u\n", code, (unsigned int) ev);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "MOVE_REL %d %d", &a, &b) == 2) {
             if (fd >= 0) {
                 (void) emit_ev(fd, EV_REL, REL_X, a);
                 (void) emit_ev(fd, EV_REL, REL_Y, b);
                 emit_syn(fd);
             }
-            printf("OK MOVE_REL dx=%d dy=%d\n", a, b);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK MOVE_REL dx=%d dy=%d\n", a, b);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "MOVE_ABS %d %d", &a, &b) == 2) {
             if (a < 0) a = 0;
             if (a > 65535) a = 65535;
@@ -223,39 +237,51 @@ int main(int argc, char **argv) {
                 (void) emit_ev(fd, EV_ABS, ABS_Y, b);
                 emit_syn(fd);
             }
-            printf("OK MOVE_ABS x=%d y=%d\n", a, b);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK MOVE_ABS x=%d y=%d\n", a, b);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "BTN_DOWN %u", &code) == 1 && code < RM_MAX_MOUSE_BTNS) {
             st.mouse_btns[code] = 1;
             if (fd >= 0) {
                 (void) emit_ev(fd, EV_KEY, mouse_btn_to_evdev((int) code), 1);
                 emit_syn(fd);
             }
-            printf("OK BTN_DOWN btn=%u\n", code);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK BTN_DOWN btn=%u\n", code);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "BTN_UP %u", &code) == 1 && code < RM_MAX_MOUSE_BTNS) {
             st.mouse_btns[code] = 0;
             if (fd >= 0) {
                 (void) emit_ev(fd, EV_KEY, mouse_btn_to_evdev((int) code), 0);
                 emit_syn(fd);
             }
-            printf("OK BTN_UP btn=%u\n", code);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK BTN_UP btn=%u\n", code);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "WHEEL %d %d", &a, &b) == 2) {
             if (fd >= 0) {
                 (void) emit_ev(fd, EV_REL, REL_HWHEEL, a);
                 (void) emit_ev(fd, EV_REL, REL_WHEEL, b);
                 emit_syn(fd);
             }
-            printf("OK WHEEL wx=%d wy=%d\n", a, b);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK WHEEL wx=%d wy=%d\n", a, b);
+                fflush(stdout);
+            }
         } else if (sscanf(line, "GAMEPAD %d %d %d %d %d %d %d %d", &slot, &buttons, &ax0, &ax1, &ax2, &ax3, &ax4, &ax5) == 8 && slot >= 0 && slot < RM_MAX_GAMEPADS) {
             st.gamepads[slot] = (buttons != 0 || ax0 != 0 || ax1 != 0 || ax2 != 0 || ax3 != 0 || ax4 != 0 || ax5 != 0) ? 1 : 0;
-            printf("OK GAMEPAD slot=%d buttons=%d\n", slot, buttons);
-            fflush(stdout);
+            if (!st.noack) {
+                printf("OK GAMEPAD slot=%d buttons=%d\n", slot, buttons);
+                fflush(stdout);
+            }
         } else {
-            printf("ERR unknown_command\n");
-            fflush(stdout);
+            if (!st.noack) {
+                printf("ERR unknown_command\n");
+                fflush(stdout);
+            }
         }
     }
 
