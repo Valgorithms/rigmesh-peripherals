@@ -26,6 +26,8 @@ final class NativeBridgeInjector implements InputInjectorInterface
     /** @var list<string> */
     private array $lastResponses = [];
 
+    private bool $supportsMoveAbs = true;
+
     public function __construct(
         private readonly string $binaryPath,
         private readonly bool $dryRun = true,
@@ -62,7 +64,9 @@ final class NativeBridgeInjector implements InputInjectorInterface
                 $event->axes[5] ?? 0,
             ),
             InputEventKind::ReleaseAll => 'RELEASE_ALL',
-            InputEventKind::PointerMoveAbs => "MOVE_REL {$event->dx} {$event->dy}",
+            InputEventKind::PointerMoveAbs => $this->supportsMoveAbs
+                ? 'MOVE_ABS ' . max(0, min(65535, $event->dx)) . ' ' . max(0, min(65535, $event->dy))
+                : null,
             InputEventKind::ClipboardSync => null,
         };
 
@@ -119,6 +123,11 @@ final class NativeBridgeInjector implements InputInjectorInterface
             array_shift($this->lastResponses);
         }
         if (str_starts_with($trimmed, 'ERR')) {
+            if (str_starts_with($line, 'MOVE_ABS ') && str_contains($trimmed, 'unknown_command')) {
+                $this->supportsMoveAbs = false;
+
+                return;
+            }
             throw new RuntimeException("Native HID bridge rejected command '{$line}': {$trimmed}");
         }
     }

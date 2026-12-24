@@ -67,17 +67,68 @@ static inline uint16_t rm_hid_to_linux_evdev(uint16_t hid) {
         case 0x2A: return 14;  /* Backspace */
         case 0x2B: return 15;  /* Tab */
         case 0x2C: return 57;  /* Space */
+        case 0x2D: return 12;  /* Minus */
+        case 0x2E: return 13;  /* Equal */
+        case 0x2F: return 26;  /* BracketLeft */
+        case 0x30: return 27;  /* BracketRight */
+        case 0x31: return 43;  /* Backslash */
+        case 0x33: return 39;  /* Semicolon */
+        case 0x34: return 40;  /* Quote */
+        case 0x35: return 41;  /* Backquote */
+        case 0x36: return 51;  /* Comma */
+        case 0x37: return 52;  /* Period */
+        case 0x38: return 53;  /* Slash */
+        case 0x39: return 58;  /* CapsLock */
+        case 0x3A: return 59;  /* F1 */
+        case 0x3B: return 60;  /* F2 */
+        case 0x3C: return 61;  /* F3 */
+        case 0x3D: return 62;  /* F4 */
+        case 0x3E: return 63;  /* F5 */
+        case 0x3F: return 64;  /* F6 */
+        case 0x40: return 65;  /* F7 */
+        case 0x41: return 66;  /* F8 */
+        case 0x42: return 67;  /* F9 */
+        case 0x43: return 68;  /* F10 */
+        case 0x44: return 87;  /* F11 */
+        case 0x45: return 88;  /* F12 */
+        case 0x46: return 99;  /* PrintScreen */
         case 0x47: return 70;  /* ScrollLock */
+        case 0x49: return 110; /* Insert */
+        case 0x4A: return 102; /* Home */
+        case 0x4B: return 104; /* PageUp */
+        case 0x4C: return 111; /* Delete */
+        case 0x4D: return 107; /* End */
+        case 0x4E: return 109; /* PageDown */
         case 0x4F: return 106; /* Right */
         case 0x50: return 105; /* Left */
         case 0x51: return 108; /* Down */
         case 0x52: return 103; /* Up */
+        case 0x53: return 69;  /* NumLock */
+        case 0x54: return 98;  /* NumpadDivide */
+        case 0x55: return 55;  /* NumpadMultiply */
+        case 0x56: return 74;  /* NumpadSubtract */
+        case 0x57: return 78;  /* NumpadAdd */
+        case 0x58: return 96;  /* NumpadEnter */
+        case 0x59: return 79;  /* Numpad1 */
+        case 0x5A: return 80;  /* Numpad2 */
+        case 0x5B: return 81;  /* Numpad3 */
+        case 0x5C: return 75;  /* Numpad4 */
+        case 0x5D: return 76;  /* Numpad5 */
+        case 0x5E: return 77;  /* Numpad6 */
+        case 0x5F: return 71;  /* Numpad7 */
+        case 0x60: return 72;  /* Numpad8 */
+        case 0x61: return 73;  /* Numpad9 */
+        case 0x62: return 82;  /* Numpad0 */
+        case 0x63: return 83;  /* NumpadDecimal */
+        case 0x65: return 127; /* ContextMenu */
         case 0xE0: return 29;  /* LCtrl */
         case 0xE1: return 42;  /* LShift */
         case 0xE2: return 56;  /* LAlt */
+        case 0xE3: return 125; /* MetaLeft */
         case 0xE4: return 97;  /* RCtrl */
         case 0xE5: return 54;  /* RShift */
         case 0xE6: return 100; /* RAlt */
+        case 0xE7: return 126; /* MetaRight */
         default: return 0;
     }
 }
@@ -126,17 +177,68 @@ static inline uint16_t rm_hid_to_win_scancode(uint16_t hid) {
         case 0x2A: return 0x0E;   /* Backspace */
         case 0x2B: return 0x0F;   /* Tab */
         case 0x2C: return 0x39;   /* Space */
+        case 0x2D: return 0x0C;   /* Minus */
+        case 0x2E: return 0x0D;   /* Equal */
+        case 0x2F: return 0x1A;   /* BracketLeft */
+        case 0x30: return 0x1B;   /* BracketRight */
+        case 0x31: return 0x2B;   /* Backslash */
+        case 0x33: return 0x27;   /* Semicolon */
+        case 0x34: return 0x28;   /* Quote */
+        case 0x35: return 0x29;   /* Backquote */
+        case 0x36: return 0x33;   /* Comma */
+        case 0x37: return 0x34;   /* Period */
+        case 0x38: return 0x35;   /* Slash */
+        case 0x39: return 0x3A;   /* CapsLock */
+        case 0x3A: return 0x3B;   /* F1 */
+        case 0x3B: return 0x3C;   /* F2 */
+        case 0x3C: return 0x3D;   /* F3 */
+        case 0x3D: return 0x3E;   /* F4 */
+        case 0x3E: return 0x3F;   /* F5 */
+        case 0x3F: return 0x40;   /* F6 */
+        case 0x40: return 0x41;   /* F7 */
+        case 0x41: return 0x42;   /* F8 */
+        case 0x42: return 0x43;   /* F9 */
+        case 0x43: return 0x44;   /* F10 */
+        case 0x44: return 0x57;   /* F11 */
+        case 0x45: return 0x58;   /* F12 */
+        case 0x46: return 0xE037; /* PrintScreen */
         case 0x47: return 0x46;   /* ScrollLock */
+        case 0x49: return 0xE052; /* Insert */
+        case 0x4A: return 0xE047; /* Home */
+        case 0x4B: return 0xE049; /* PageUp */
+        case 0x4C: return 0xE053; /* Delete */
+        case 0x4D: return 0xE04F; /* End */
+        case 0x4E: return 0xE051; /* PageDown */
         case 0x4F: return 0xE04D; /* Right */
         case 0x50: return 0xE04B; /* Left */
         case 0x51: return 0xE050; /* Down */
         case 0x52: return 0xE048; /* Up */
+        case 0x53: return 0x45;   /* NumLock */
+        case 0x54: return 0xE035; /* NumpadDivide */
+        case 0x55: return 0x37;   /* NumpadMultiply */
+        case 0x56: return 0x4A;   /* NumpadSubtract */
+        case 0x57: return 0x4E;   /* NumpadAdd */
+        case 0x58: return 0xE01C; /* NumpadEnter */
+        case 0x59: return 0x4F;   /* Numpad1 */
+        case 0x5A: return 0x50;   /* Numpad2 */
+        case 0x5B: return 0x51;   /* Numpad3 */
+        case 0x5C: return 0x4B;   /* Numpad4 */
+        case 0x5D: return 0x4C;   /* Numpad5 */
+        case 0x5E: return 0x4D;   /* Numpad6 */
+        case 0x5F: return 0x47;   /* Numpad7 */
+        case 0x60: return 0x48;   /* Numpad8 */
+        case 0x61: return 0x49;   /* Numpad9 */
+        case 0x62: return 0x52;   /* Numpad0 */
+        case 0x63: return 0x53;   /* NumpadDecimal */
+        case 0x65: return 0xE05D; /* ContextMenu */
         case 0xE0: return 0x1D;   /* LCtrl */
         case 0xE1: return 0x2A;   /* LShift */
         case 0xE2: return 0x38;   /* LAlt */
+        case 0xE3: return 0xE05B; /* MetaLeft */
         case 0xE4: return 0xE01D; /* RCtrl */
         case 0xE5: return 0x36;   /* RShift */
         case 0xE6: return 0xE038; /* RAlt */
+        case 0xE7: return 0xE05C; /* MetaRight */
         default: return 0;
     }
 }

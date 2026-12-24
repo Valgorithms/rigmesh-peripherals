@@ -317,12 +317,19 @@ final class PeripheralsTest extends TestCase
         try {
             $injector->inject(new HidEvent(1, 10, InputEventKind::KeyDown, code: 0x04, pressed: true));
             $injector->inject(new HidEvent(2, 20, InputEventKind::PointerMoveRel, dx: 15, dy: -8));
-            $injector->inject(new HidEvent(3, 30, InputEventKind::PointerButton, code: 0, pressed: true));
-            $injector->inject(new HidEvent(4, 40, InputEventKind::GamepadState, gamepadSlot: 0, gamepadButtons: 1, axes: [500, 0, 0, 0, 0, 0]));
+            $injector->inject(new HidEvent(3, 30, InputEventKind::PointerMoveAbs, dx: 32768, dy: 16384));
+            $injector->inject(new HidEvent(4, 40, InputEventKind::KeyDown, code: 0x2D, pressed: true));
+            $injector->inject(new HidEvent(5, 50, InputEventKind::KeyDown, code: 0x4C, pressed: true));
+            $injector->inject(new HidEvent(6, 60, InputEventKind::PointerButton, code: 0, pressed: true));
+            $injector->inject(new HidEvent(7, 70, InputEventKind::GamepadState, gamepadSlot: 0, gamepadButtons: 1, axes: [500, 0, 0, 0, 0, 0]));
             $injector->releaseAll();
             $responses = $injector->lastResponses();
             self::assertNotEmpty($responses);
-            self::assertStringContainsString('OK RELEASE_ALL released=3', $responses[count($responses) - 1]);
+            $joined = implode("\n", $responses);
+            self::assertStringContainsString('OK MOVE_ABS x=32768 y=16384', $joined);
+            self::assertMatchesRegularExpression('/OK KEY_DOWN hid=45 (?:evdev|scancode)=[1-9]\d*/', $joined);
+            self::assertMatchesRegularExpression('/OK KEY_DOWN hid=76 (?:evdev|scancode)=[1-9]\d*/', $joined);
+            self::assertStringContainsString('OK RELEASE_ALL released=5', $responses[count($responses) - 1]);
         } finally {
             $injector->close();
         }

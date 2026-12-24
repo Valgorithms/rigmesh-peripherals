@@ -37,11 +37,24 @@ static int setup_uinput_device(void) {
     (void) ioctl(fd, UI_SET_RELBIT, REL_Y);
     (void) ioctl(fd, UI_SET_RELBIT, REL_WHEEL);
     (void) ioctl(fd, UI_SET_RELBIT, REL_HWHEEL);
+    (void) ioctl(fd, UI_SET_EVBIT, EV_ABS);
+    (void) ioctl(fd, UI_SET_ABSBIT, ABS_X);
+    (void) ioctl(fd, UI_SET_ABSBIT, ABS_Y);
+
+    struct uinput_abs_setup abs_setup;
+    memset(&abs_setup, 0, sizeof(abs_setup));
+    abs_setup.code = ABS_X;
+    abs_setup.absinfo.minimum = 0;
+    abs_setup.absinfo.maximum = 65535;
+    (void) ioctl(fd, UI_ABS_SETUP, &abs_setup);
+    abs_setup.code = ABS_Y;
+    (void) ioctl(fd, UI_ABS_SETUP, &abs_setup);
+
     (void) ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
     (void) ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT);
     (void) ioctl(fd, UI_SET_KEYBIT, BTN_MIDDLE);
 
-    for (uint16_t hid = 0x04; hid <= 0xE6; hid++) {
+    for (uint16_t hid = 0x04; hid <= 0xE7; hid++) {
         uint16_t code = rm_hid_to_linux_evdev(hid);
         if (code != 0) {
             (void) ioctl(fd, UI_SET_KEYBIT, code);
@@ -108,7 +121,12 @@ static int run_self_test(void) {
     rm_hid_state_t st;
     rm_state_init(&st, 1, 1);
 
-    if (rm_hid_to_linux_evdev(0x04) != 30 || rm_hid_to_linux_evdev(0x47) != 70) {
+    if (rm_hid_to_linux_evdev(0x04) != 30
+        || rm_hid_to_linux_evdev(0x2D) != 12
+        || rm_hid_to_linux_evdev(0x3A) != 59
+        || rm_hid_to_linux_evdev(0x47) != 70
+        || rm_hid_to_linux_evdev(0x4C) != 111
+        || rm_hid_to_linux_evdev(0xE3) != 125) {
         fprintf(stderr, "SELF_TEST_FAIL evdev mapping mismatch\n");
         return 1;
     }
@@ -194,6 +212,18 @@ int main(int argc, char **argv) {
                 emit_syn(fd);
             }
             printf("OK MOVE_REL dx=%d dy=%d\n", a, b);
+            fflush(stdout);
+        } else if (sscanf(line, "MOVE_ABS %d %d", &a, &b) == 2) {
+            if (a < 0) a = 0;
+            if (a > 65535) a = 65535;
+            if (b < 0) b = 0;
+            if (b > 65535) b = 65535;
+            if (fd >= 0) {
+                (void) emit_ev(fd, EV_ABS, ABS_X, a);
+                (void) emit_ev(fd, EV_ABS, ABS_Y, b);
+                emit_syn(fd);
+            }
+            printf("OK MOVE_ABS x=%d y=%d\n", a, b);
             fflush(stdout);
         } else if (sscanf(line, "BTN_DOWN %u", &code) == 1 && code < RM_MAX_MOUSE_BTNS) {
             st.mouse_btns[code] = 1;
