@@ -224,7 +224,7 @@ final class PeripheralServer
             $coalesced[] = ['peer_id' => $peerId, 'event' => $event];
         }
 
-        if (!$this->injector instanceof \Valgorithms\Rigmesh\Peripherals\Driver\NativeBridgeInjector) {
+        if (!$this->injector instanceof \Valgorithms\Rigmesh\Peripherals\Driver\BatchInputInjectorInterface) {
             $accepted = 0;
             foreach ($coalesced as $entry) {
                 if ($this->processEvent($entry['peer_id'], $entry['event'], $networkScope)['accepted']) {

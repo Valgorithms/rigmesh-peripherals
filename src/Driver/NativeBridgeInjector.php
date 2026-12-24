@@ -13,7 +13,7 @@ use Valgorithms\Rigmesh\Protocol\Enum\Provenance;
  * Cross-OS process wrapper around the native C11 rigmesh_hid_bridge binary.
  * Uses synchronous line-oriented pipes (proc_open with bypass_shell) and avoids POSIX-only APIs.
  */
-final class NativeBridgeInjector implements InputInjectorInterface
+final class NativeBridgeInjector implements BatchInputInjectorInterface
 {
     private const int MAX_RESPONSE_HISTORY = 32;
 
