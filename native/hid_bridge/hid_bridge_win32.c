@@ -34,6 +34,20 @@ static void send_win_mouse_rel(int dx, int dy) {
     (void) SendInput(1, &inp, sizeof(INPUT));
 }
 
+static void send_win_mouse_abs(int x, int y) {
+    INPUT inp;
+    if (x < 0) x = 0;
+    if (x > 65535) x = 65535;
+    if (y < 0) y = 0;
+    if (y > 65535) y = 65535;
+    memset(&inp, 0, sizeof(inp));
+    inp.type = INPUT_MOUSE;
+    inp.mi.dx = x;
+    inp.mi.dy = y;
+    inp.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    (void) SendInput(1, &inp, sizeof(INPUT));
+}
+
 static void send_win_mouse_btn(unsigned int btn, int is_down) {
     INPUT inp;
     memset(&inp, 0, sizeof(inp));
@@ -101,7 +115,12 @@ static int run_self_test(void) {
     int released;
     rm_state_init(&st, 1, 1);
 
-    if (rm_hid_to_win_scancode(0x04) != 0x1E || rm_hid_to_win_scancode(0x47) != 0x46) {
+    if (rm_hid_to_win_scancode(0x04) != 0x1E
+        || rm_hid_to_win_scancode(0x2D) != 0x0C
+        || rm_hid_to_win_scancode(0x3A) != 0x3B
+        || rm_hid_to_win_scancode(0x47) != 0x46
+        || rm_hid_to_win_scancode(0x4C) != 0xE053
+        || rm_hid_to_win_scancode(0xE3) != 0xE05B) {
         fprintf(stderr, "SELF_TEST_FAIL win32 scancode mapping mismatch\n");
         return 1;
     }
@@ -176,6 +195,16 @@ int main(int argc, char **argv) {
                 send_win_mouse_rel(a, b);
             }
             printf("OK MOVE_REL dx=%d dy=%d\n", a, b);
+            fflush(stdout);
+        } else if (sscanf(line, "MOVE_ABS %d %d", &a, &b) == 2) {
+            if (a < 0) a = 0;
+            if (a > 65535) a = 65535;
+            if (b < 0) b = 0;
+            if (b > 65535) b = 65535;
+            if (!dry_run) {
+                send_win_mouse_abs(a, b);
+            }
+            printf("OK MOVE_ABS x=%d y=%d\n", a, b);
             fflush(stdout);
         } else if (sscanf(line, "BTN_DOWN %u", &code) == 1 && code < RM_MAX_MOUSE_BTNS) {
             st.mouse_btns[code] = 1;
