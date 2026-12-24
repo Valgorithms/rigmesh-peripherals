@@ -427,4 +427,75 @@ final class PeripheralsTest extends TestCase
             $injector->close();
         }
     }
+
+    public function testNativeBridgeInjectorBatchAndServerBatch(): void
+    {
+        $root = dirname(__DIR__);
+        $envBin = getenv('RIGMESH_HID_BRIDGE_BIN');
+        $candidates = [
+            is_string($envBin) && $envBin !== '' ? $envBin : '',
+            $root . '/native/hid_bridge/build/rigmesh_hid_bridge',
+            $root . '/native/hid_bridge/build/Release/rigmesh_hid_bridge.exe',
+            $root . '/native/hid_bridge/build/rigmesh_hid_bridge.exe',
+        ];
+        $bin = null;
+        foreach ($candidates as $c) {
+            if ($c !== '' && is_file($c)) {
+                $bin = $c;
+                break;
+            }
+        }
+        if ($bin === null) {
+            self::markTestSkipped('Native rigmesh_hid_bridge binary not built in this job.');
+        }
+
+        $hostId = DeviceIdentity::generate();
+        $ownerId = DeviceIdentity::generate();
+        $trust = new TrustStore();
+        $trust->trust($ownerId->publicKey, 'owner-batch', [
+            CapabilityScope::InputPointer,
+            CapabilityScope::InputKeyboard,
+        ]);
+        $policy = new SharePolicy(
+            networkEnabled: true,
+            enabledScopes: [CapabilityScope::InputPointer, CapabilityScope::InputKeyboard],
+            wanEnabled: true,
+        );
+        $injector = new NativeBridgeInjector($bin, dryRun: true, noAck: true);
+        $server = new PeripheralServer($injector, $policy, $trust, localPeerId: $hostId->peerId);
+
+        try {
+            $injector->injectBatch([
+                new HidEvent(1, 10, InputEventKind::PointerMoveAbs, dx: 1200, dy: 2400),
+                new HidEvent(2, 20, InputEventKind::PointerMoveRel, dx: -5, dy: 8),
+                new HidEvent(3, 30, InputEventKind::KeyDown, code: 0x04, pressed: true),
+                new HidEvent(4, 40, InputEventKind::PointerButton, code: 0, pressed: true),
+            ]);
+            self::assertTrue($injector->isNoAckActive());
+            $injector->releaseAll();
+            self::assertSame(['OK RELEASE_ALL released=2'], $injector->lastResponses());
+
+            // Verify ReleaseAll barrier inside injectBatch() falls back cleanly
+            $injector->injectBatch([
+                new HidEvent(5, 50, InputEventKind::KeyDown, code: 0x05, pressed: true),
+                new HidEvent(6, 60, InputEventKind::ReleaseAll),
+            ]);
+            $lastResp = $injector->lastResponses();
+            self::assertSame('OK RELEASE_ALL released=1', end($lastResp));
+
+            // Verify PeripheralServer::handleDatagramBatch() uses injectBatch() and tracks held inputs
+            $batch = [
+                ['peer_id' => $ownerId->peerId, 'payload' => InputPacketCodec::encode(new HidEvent(10, 100, InputEventKind::PointerMoveAbs, dx: 300, dy: 400))],
+                ['peer_id' => $ownerId->peerId, 'payload' => InputPacketCodec::encode(new HidEvent(11, 110, InputEventKind::PointerMoveAbs, dx: 900, dy: 800))],
+                ['peer_id' => $ownerId->peerId, 'payload' => InputPacketCodec::encode(new HidEvent(12, 120, InputEventKind::KeyDown, code: 0x06, pressed: true))],
+                ['peer_id' => $ownerId->peerId, 'payload' => InputPacketCodec::encode(new HidEvent(13, 130, InputEventKind::PointerButton, code: 0, pressed: true))],
+            ];
+            self::assertSame(3, $server->handleDatagramBatch($batch, NetworkScope::WanDirect));
+            $injector->releaseAll();
+            $lastResp = $injector->lastResponses();
+            self::assertSame('OK RELEASE_ALL released=2', end($lastResp));
+        } finally {
+            $injector->close();
+        }
+    }
 }
