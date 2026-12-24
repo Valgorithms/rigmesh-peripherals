@@ -15,6 +15,8 @@ use Valgorithms\Rigmesh\Protocol\Enum\Provenance;
  */
 final class NativeBridgeInjector implements InputInjectorInterface
 {
+    private const int MAX_RESPONSE_HISTORY = 32;
+
     /** @var resource|null */
     private $proc = null;
 
@@ -113,6 +115,9 @@ final class NativeBridgeInjector implements InputInjectorInterface
         }
         $trimmed = trim($reply);
         $this->lastResponses[] = $trimmed;
+        if (count($this->lastResponses) > self::MAX_RESPONSE_HISTORY) {
+            array_shift($this->lastResponses);
+        }
         if (str_starts_with($trimmed, 'ERR')) {
             throw new RuntimeException("Native HID bridge rejected command '{$line}': {$trimmed}");
         }
