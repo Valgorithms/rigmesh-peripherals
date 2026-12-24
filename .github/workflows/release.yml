@@ -75,8 +75,25 @@ jobs:
       - run: cmake --build native/hid_bridge/build
       - run: ctest --test-dir native/hid_bridge/build --output-on-failure -V
 
+  build-windows-hid-bridge:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and self-test rigmesh_hid_bridge.exe
+        shell: pwsh
+        run: |
+          cmake -S native/hid_bridge -B native/hid_bridge/build
+          cmake --build native/hid_bridge/build --config Release
+          ctest --test-dir native/hid_bridge/build -C Release --output-on-failure -V
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rigmesh-hid-bridge-windows-x86_64
+          path: native/hid_bridge/build/Release/rigmesh_hid_bridge.exe
+          if-no-files-found: error
+
   release:
-    needs: verify
+    needs: [verify, build-windows-hid-bridge]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -90,6 +107,11 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rigmesh-hid-bridge-windows-x86_64
+          path: win-hid
 
       - name: Calculate next SemVer release
         id: semver
@@ -172,10 +194,20 @@ jobs:
             exit 0
           fi
 
+          sudo apt-get update && sudo apt-get install -y cmake build-essential
+          cmake -S native/hid_bridge -B native/hid_bridge/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/hid_bridge/build
+          ctest --test-dir native/hid_bridge/build --output-on-failure -V
+
           rm -rf release-dist
           mkdir -p release-dist
           ARCHIVE="${REPO_NAME}-${NEXT_TAG}.tar.gz"
+          LINUX_BIN="rigmesh-hid-bridge-${NEXT_TAG}-linux-x86_64"
+          WIN_BIN="rigmesh-hid-bridge-${NEXT_TAG}-windows-x86_64.exe"
           git archive --format=tar.gz --prefix="${REPO_NAME}-${NEXT_TAG}/" -o "release-dist/${ARCHIVE}" HEAD
+          cp native/hid_bridge/build/rigmesh_hid_bridge "release-dist/${LINUX_BIN}"
+          chmod +x "release-dist/${LINUX_BIN}"
+          cp win-hid/rigmesh_hid_bridge.exe "release-dist/${WIN_BIN}"
 
           python3 - <<'PY'
           import datetime
@@ -213,7 +245,7 @@ jobs:
 
           (
             cd release-dist
-            sha256sum "${REPO_NAME}-${NEXT_TAG}.tar.gz" release-manifest.json > SHA256SUMS.txt
+            sha256sum "${REPO_NAME}-${NEXT_TAG}.tar.gz" "rigmesh-hid-bridge-${NEXT_TAG}-linux-x86_64" "rigmesh-hid-bridge-${NEXT_TAG}-windows-x86_64.exe" release-manifest.json > SHA256SUMS.txt
           )
 
           gh release create "${NEXT_TAG}" release-dist/* \
