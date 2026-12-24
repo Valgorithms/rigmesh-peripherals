@@ -13,7 +13,7 @@ use Valgorithms\Rigmesh\Protocol\Enum\Provenance;
  * Cross-OS process wrapper around the native C11 rigmesh_hid_bridge binary.
  * Uses synchronous line-oriented pipes (proc_open with bypass_shell) and avoids POSIX-only APIs.
  */
-final class NativeBridgeInjector implements InputInjectorInterface
+final class NativeBridgeInjector implements BatchInputInjectorInterface
 {
     private const int MAX_RESPONSE_HISTORY = 32;
 
@@ -50,7 +50,64 @@ final class NativeBridgeInjector implements InputInjectorInterface
 
     public function inject(HidEvent $event): void
     {
-        $cmd = match ($event->kind) {
+        $cmd = $this->formatCommand($event);
+        if ($cmd === null) {
+            return;
+        }
+        $this->sendCommand($cmd, expectReply: $event->kind === InputEventKind::ReleaseAll);
+    }
+
+    /**
+     * Dispatch a batch of HID events using a single pipe write/flush when NOACK mode is active
+     * and no ReleaseAll barrier is present; otherwise falls back to sequential inject().
+     *
+     * @param list<HidEvent> $events
+     */
+    public function injectBatch(array $events): void
+    {
+        if ($events === []) {
+            return;
+        }
+        $this->ensureStarted();
+        if (!$this->noAckActive) {
+            foreach ($events as $event) {
+                $this->inject($event);
+            }
+
+            return;
+        }
+        foreach ($events as $event) {
+            if ($event->kind === InputEventKind::ReleaseAll) {
+                foreach ($events as $ev) {
+                    $this->inject($ev);
+                }
+
+                return;
+            }
+        }
+
+        $lines = [];
+        foreach ($events as $event) {
+            $cmd = $this->formatCommand($event);
+            if ($cmd !== null) {
+                $lines[] = $cmd;
+            }
+        }
+        if ($lines === []) {
+            return;
+        }
+        $written = @fwrite($this->pipes[0], implode("\n", $lines) . "\n");
+        if ($written === false) {
+            $this->close();
+
+            return;
+        }
+        @fflush($this->pipes[0]);
+    }
+
+    private function formatCommand(HidEvent $event): ?string
+    {
+        return match ($event->kind) {
             InputEventKind::KeyDown => "KEY_DOWN {$event->code}",
             InputEventKind::KeyUp => "KEY_UP {$event->code}",
             InputEventKind::PointerMoveRel => "MOVE_REL {$event->dx} {$event->dy}",
@@ -73,11 +130,6 @@ final class NativeBridgeInjector implements InputInjectorInterface
                 : null,
             InputEventKind::ClipboardSync => null,
         };
-
-        if ($cmd === null) {
-            return;
-        }
-        $this->sendCommand($cmd, expectReply: $event->kind === InputEventKind::ReleaseAll);
     }
 
     public function releaseAll(): void
@@ -123,8 +175,9 @@ final class NativeBridgeInjector implements InputInjectorInterface
         $this->ensureStarted();
         $written = @fwrite($this->pipes[0], $line . "\n");
         if ($written === false) {
+            $wasNoAck = $this->noAckActive;
             $this->close();
-            if (!$expectReply && $this->noAckActive) {
+            if (!$expectReply && $wasNoAck) {
                 return;
             }
             throw new RuntimeException("Failed writing command '{$line}' to native HID bridge.");

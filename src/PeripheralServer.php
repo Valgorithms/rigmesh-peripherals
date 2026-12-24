@@ -224,11 +224,53 @@ final class PeripheralServer
             $coalesced[] = ['peer_id' => $peerId, 'event' => $event];
         }
 
-        $accepted = 0;
-        foreach ($coalesced as $entry) {
-            if ($this->processEvent($entry['peer_id'], $entry['event'], $networkScope)['accepted']) {
-                $accepted++;
+        if (!$this->injector instanceof \Valgorithms\Rigmesh\Peripherals\Driver\BatchInputInjectorInterface) {
+            $accepted = 0;
+            foreach ($coalesced as $entry) {
+                if ($this->processEvent($entry['peer_id'], $entry['event'], $networkScope)['accepted']) {
+                    $accepted++;
+                }
             }
+
+            return $accepted;
+        }
+
+        $accepted = 0;
+        /** @var list<HidEvent> $toInject */
+        $toInject = [];
+        foreach ($coalesced as $entry) {
+            $peerId = $entry['peer_id'];
+            $event = $entry['event'];
+            $res = $this->validateAndTrackEvent($peerId, $event, $networkScope);
+            if ($res['stop_batch']) {
+                if ($toInject !== []) {
+                    $this->injector->injectBatch($toInject);
+                    $toInject = [];
+                }
+                if ($res['handled_by_release']) {
+                    $accepted++;
+                }
+
+                return $accepted;
+            }
+            if ($res['accepted']) {
+                $accepted++;
+                if ($res['needs_inject']) {
+                    $toInject[] = $event;
+                }
+                if ($res['panic']) {
+                    if ($toInject !== []) {
+                        $this->injector->injectBatch($toInject);
+                        $toInject = [];
+                    }
+                    $this->triggerPanic($peerId);
+
+                    return $accepted;
+                }
+            }
+        }
+        if ($toInject !== []) {
+            $this->injector->injectBatch($toInject);
         }
 
         return $accepted;
@@ -274,28 +316,53 @@ final class PeripheralServer
         NetworkScope $networkScope = NetworkScope::Lan,
         ?string $applicationId = null,
     ): array {
+        $res = $this->validateAndTrackEvent($remotePeerId, $event, $networkScope, $applicationId);
+        if (!$res['accepted']) {
+            return ['accepted' => false, 'dropped_stale' => $res['dropped_stale'], 'reason' => $res['reason']];
+        }
+        if ($res['needs_inject']) {
+            $this->injector->inject($event);
+        }
+        if ($res['panic']) {
+            $this->triggerPanic($remotePeerId);
+
+            return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Panic chord triggered emergency stop and released all inputs.'];
+        }
+
+        return ['accepted' => true, 'dropped_stale' => false, 'reason' => $res['reason']];
+    }
+
+    /**
+     * @return array{accepted: bool, dropped_stale: bool, reason: string, needs_inject: bool, panic: bool, stop_batch: bool, handled_by_release: bool}
+     */
+    private function validateAndTrackEvent(
+        string $remotePeerId,
+        HidEvent $event,
+        NetworkScope $networkScope,
+        ?string $applicationId = null,
+    ): array {
         if ($this->policy->isEmergencyStopped()) {
             $this->releaseAllPeers();
 
-            return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Emergency stop is active on this machine.'];
+            return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Emergency stop is active on this machine.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => true, 'handled_by_release' => false];
         }
 
         $peer = $this->trustStore->get($remotePeerId);
         if ($peer === null || $peer->revoked || $peer->isExpired()) {
             $this->releasePeer($remotePeerId);
 
-            return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Peer is untrusted, expired, or revoked.'];
+            return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Peer is untrusted, expired, or revoked.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => true, 'handled_by_release' => false];
         }
 
         if ($event->kind === InputEventKind::ReleaseAll) {
             $this->releasePeer($remotePeerId);
 
-            return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Released all held inputs for peer.'];
+            return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Released all held inputs for peer.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => true, 'handled_by_release' => true];
         }
 
         $scope = $event->requiredScope();
         if ($scope === null) {
-            return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Unsupported input event kind.'];
+            return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Unsupported input event kind.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
         }
 
         $context = [
@@ -306,31 +373,30 @@ final class PeripheralServer
         }
         $decision = $this->policy->authorize($peer, $scope, $context);
         if (!$decision->allowed) {
-            return ['accepted' => false, 'dropped_stale' => false, 'reason' => PrivacySanitizer::sanitizeString($decision->reason)];
+            return ['accepted' => false, 'dropped_stale' => false, 'reason' => PrivacySanitizer::sanitizeString($decision->reason), 'needs_inject' => false, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
         }
 
         // Enforce exclusive keyboard/pointer focus lock when held by another peer.
         if ($scope === CapabilityScope::InputKeyboard || $scope === CapabilityScope::InputPointer) {
             $focusOwner = $this->leases->activeFocusPeerId();
             if ($focusOwner !== null && $focusOwner !== $remotePeerId) {
-                return ['accepted' => false, 'dropped_stale' => false, 'reason' => "Input focus is locked by another peer."];
+                return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Input focus is locked by another peer.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
             }
         }
 
         // Clipboard requires explicit server opt-in + hard byte cap; never log raw bytes.
         if ($event->kind === InputEventKind::ClipboardSync) {
             if (!$this->allowClipboard) {
-                return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Remote clipboard sync is disabled by default.'];
+                return ['accepted' => false, 'dropped_stale' => false, 'reason' => 'Remote clipboard sync is disabled by default.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
             }
             $bytes = $event->clipboardBytes ?? '';
             if (strlen($bytes) > $this->maxClipboardBytes) {
-                return ['accepted' => false, 'dropped_stale' => false, 'reason' => "Clipboard payload exceeds max cap ({$this->maxClipboardBytes} bytes)."];
+                return ['accepted' => false, 'dropped_stale' => false, 'reason' => "Clipboard payload exceeds max cap ({$this->maxClipboardBytes} bytes).", 'needs_inject' => false, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
             }
             $this->lastClipboardSha256 = hash('sha256', $bytes);
             $this->lastClipboardBytes = strlen($bytes);
-            $this->injector->inject($event);
 
-            return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Clipboard accepted.'];
+            return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Clipboard accepted.', 'needs_inject' => true, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
         }
 
         // Drop stale out-of-order continuous state packets (motion/gamepad), never discrete key/button transitions.
@@ -339,26 +405,25 @@ final class PeripheralServer
             if ($event->seq <= $last) {
                 $this->droppedStaleDatagrams++;
 
-                return ['accepted' => false, 'dropped_stale' => true, 'reason' => 'Dropped stale out-of-order continuous event.'];
+                return ['accepted' => false, 'dropped_stale' => true, 'reason' => 'Dropped stale out-of-order continuous event.', 'needs_inject' => false, 'panic' => false, 'stop_batch' => false, 'handled_by_release' => false];
             }
             $this->lastContinuousSeq[$remotePeerId][$event->kind->value] = $event->seq;
         }
 
         $this->stateTracker->record($remotePeerId, $event);
-        $this->injector->inject($event);
+        $panic = $this->stateTracker->isPanicChordActive($remotePeerId);
 
-        if ($this->stateTracker->isPanicChordActive($remotePeerId)) {
-            $this->panicTriggers++;
-            $this->releaseAllPeers();
-            $this->policy->triggerEmergencyStop();
-            if ($this->onPanic !== null) {
-                ($this->onPanic)($remotePeerId);
-            }
+        return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Accepted.', 'needs_inject' => true, 'panic' => $panic, 'stop_batch' => false, 'handled_by_release' => false];
+    }
 
-            return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Panic chord triggered emergency stop and released all inputs.'];
+    private function triggerPanic(string $remotePeerId): void
+    {
+        $this->panicTriggers++;
+        $this->releaseAllPeers();
+        $this->policy->triggerEmergencyStop();
+        if ($this->onPanic !== null) {
+            ($this->onPanic)($remotePeerId);
         }
-
-        return ['accepted' => true, 'dropped_stale' => false, 'reason' => 'Accepted.'];
     }
 
     public function releasePeer(string $peerId): int

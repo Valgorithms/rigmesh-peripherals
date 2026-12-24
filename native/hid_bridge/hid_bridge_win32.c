@@ -141,6 +141,30 @@ static int run_self_test(void) {
     return 0;
 }
 
+static int parse_one_uint(const char *s, unsigned int *out) {
+    char *end = NULL;
+    unsigned long v;
+    if (*s == '\0') return 0;
+    v = strtoul(s, &end, 10);
+    if (end == s || *end != '\0') return 0;
+    *out = (unsigned int) v;
+    return 1;
+}
+
+static int parse_two_ints(const char *s, int *a, int *b) {
+    char *end1 = NULL;
+    char *end2 = NULL;
+    long v1, v2;
+    if (*s == '\0') return 0;
+    v1 = strtol(s, &end1, 10);
+    if (end1 == s || (*end1 != ' ' && *end1 != '\t')) return 0;
+    v2 = strtol(end1, &end2, 10);
+    if (end2 == end1 || *end2 != '\0') return 0;
+    *a = (int) v1;
+    *b = (int) v2;
+    return 1;
+}
+
 int main(int argc, char **argv) {
     int dry_run = 0;
     int self_test = 0;
@@ -160,6 +184,10 @@ int main(int argc, char **argv) {
     }
 
     rm_state_init(&st, dry_run, 0);
+    if (!dry_run) {
+        (void) SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    }
+    (void) setvbuf(stdin, NULL, _IOFBF, 4096);
     printf("READY win32-sendinput%s\n", dry_run ? "-dry-run" : "");
     fflush(stdout);
 
@@ -169,48 +197,7 @@ int main(int argc, char **argv) {
         int ax0 = 0, ax1 = 0, ax2 = 0, ax3 = 0, ax4 = 0, ax5 = 0;
         rm_strip_newline(line);
 
-        if (strcmp(line, "QUIT") == 0) {
-            int rel = release_all_inputs(&st);
-            printf("OK QUIT released=%d\n", rel);
-            fflush(stdout);
-            break;
-        } else if (strcmp(line, "RELEASE_ALL") == 0) {
-            int rel = release_all_inputs(&st);
-            printf("OK RELEASE_ALL released=%d\n", rel);
-            fflush(stdout);
-        } else if (sscanf(line, "NOACK %d", &a) == 1) {
-            st.noack = a ? 1 : 0;
-            printf("OK NOACK=%d\n", st.noack);
-            fflush(stdout);
-        } else if (sscanf(line, "KEY_DOWN %u", &code) == 1 && code < RM_MAX_HELD_KEYS) {
-            uint16_t sc = rm_hid_to_win_scancode((uint16_t) code);
-            st.keys[code] = 1;
-            if (!dry_run && sc != 0) {
-                send_win_key((uint16_t) code, 1);
-            }
-            if (!st.noack) {
-                printf("OK KEY_DOWN hid=%u scancode=%u\n", code, (unsigned int) sc);
-                fflush(stdout);
-            }
-        } else if (sscanf(line, "KEY_UP %u", &code) == 1 && code < RM_MAX_HELD_KEYS) {
-            uint16_t sc = rm_hid_to_win_scancode((uint16_t) code);
-            st.keys[code] = 0;
-            if (!dry_run && sc != 0) {
-                send_win_key((uint16_t) code, 0);
-            }
-            if (!st.noack) {
-                printf("OK KEY_UP hid=%u scancode=%u\n", code, (unsigned int) sc);
-                fflush(stdout);
-            }
-        } else if (sscanf(line, "MOVE_REL %d %d", &a, &b) == 2) {
-            if (!dry_run) {
-                send_win_mouse_rel(a, b);
-            }
-            if (!st.noack) {
-                printf("OK MOVE_REL dx=%d dy=%d\n", a, b);
-                fflush(stdout);
-            }
-        } else if (sscanf(line, "MOVE_ABS %d %d", &a, &b) == 2) {
+        if (strncmp(line, "MOVE_ABS ", 9) == 0 && parse_two_ints(line + 9, &a, &b)) {
             if (a < 0) a = 0;
             if (a > 65535) a = 65535;
             if (b < 0) b = 0;
@@ -222,7 +209,15 @@ int main(int argc, char **argv) {
                 printf("OK MOVE_ABS x=%d y=%d\n", a, b);
                 fflush(stdout);
             }
-        } else if (sscanf(line, "BTN_DOWN %u", &code) == 1 && code < RM_MAX_MOUSE_BTNS) {
+        } else if (strncmp(line, "MOVE_REL ", 9) == 0 && parse_two_ints(line + 9, &a, &b)) {
+            if (!dry_run) {
+                send_win_mouse_rel(a, b);
+            }
+            if (!st.noack) {
+                printf("OK MOVE_REL dx=%d dy=%d\n", a, b);
+                fflush(stdout);
+            }
+        } else if (strncmp(line, "BTN_DOWN ", 9) == 0 && parse_one_uint(line + 9, &code) && code < RM_MAX_MOUSE_BTNS) {
             st.mouse_btns[code] = 1;
             if (!dry_run) {
                 send_win_mouse_btn(code, 1);
@@ -231,7 +226,7 @@ int main(int argc, char **argv) {
                 printf("OK BTN_DOWN btn=%u\n", code);
                 fflush(stdout);
             }
-        } else if (sscanf(line, "BTN_UP %u", &code) == 1 && code < RM_MAX_MOUSE_BTNS) {
+        } else if (strncmp(line, "BTN_UP ", 7) == 0 && parse_one_uint(line + 7, &code) && code < RM_MAX_MOUSE_BTNS) {
             st.mouse_btns[code] = 0;
             if (!dry_run) {
                 send_win_mouse_btn(code, 0);
@@ -240,7 +235,27 @@ int main(int argc, char **argv) {
                 printf("OK BTN_UP btn=%u\n", code);
                 fflush(stdout);
             }
-        } else if (sscanf(line, "WHEEL %d %d", &a, &b) == 2) {
+        } else if (strncmp(line, "KEY_DOWN ", 9) == 0 && parse_one_uint(line + 9, &code) && code < RM_MAX_HELD_KEYS) {
+            uint16_t sc = rm_hid_to_win_scancode((uint16_t) code);
+            st.keys[code] = 1;
+            if (!dry_run && sc != 0) {
+                send_win_key((uint16_t) code, 1);
+            }
+            if (!st.noack) {
+                printf("OK KEY_DOWN hid=%u scancode=%u\n", code, (unsigned int) sc);
+                fflush(stdout);
+            }
+        } else if (strncmp(line, "KEY_UP ", 7) == 0 && parse_one_uint(line + 7, &code) && code < RM_MAX_HELD_KEYS) {
+            uint16_t sc = rm_hid_to_win_scancode((uint16_t) code);
+            st.keys[code] = 0;
+            if (!dry_run && sc != 0) {
+                send_win_key((uint16_t) code, 0);
+            }
+            if (!st.noack) {
+                printf("OK KEY_UP hid=%u scancode=%u\n", code, (unsigned int) sc);
+                fflush(stdout);
+            }
+        } else if (strncmp(line, "WHEEL ", 6) == 0 && parse_two_ints(line + 6, &a, &b)) {
             if (!dry_run) {
                 send_win_wheel(a, b);
             }
@@ -248,12 +263,25 @@ int main(int argc, char **argv) {
                 printf("OK WHEEL wx=%d wy=%d\n", a, b);
                 fflush(stdout);
             }
-        } else if (sscanf(line, "GAMEPAD %d %d %d %d %d %d %d %d", &slot, &buttons, &ax0, &ax1, &ax2, &ax3, &ax4, &ax5) == 8 && slot >= 0 && slot < RM_MAX_GAMEPADS) {
+        } else if (strncmp(line, "GAMEPAD ", 8) == 0 && sscanf(line + 8, "%d %d %d %d %d %d %d %d", &slot, &buttons, &ax0, &ax1, &ax2, &ax3, &ax4, &ax5) == 8 && slot >= 0 && slot < RM_MAX_GAMEPADS) {
             st.gamepads[slot] = (buttons != 0 || ax0 != 0 || ax1 != 0 || ax2 != 0 || ax3 != 0 || ax4 != 0 || ax5 != 0) ? 1 : 0;
             if (!st.noack) {
                 printf("OK GAMEPAD slot=%d buttons=%d driver=vigembus-untested\n", slot, buttons);
                 fflush(stdout);
             }
+        } else if (strcmp(line, "RELEASE_ALL") == 0) {
+            int rel = release_all_inputs(&st);
+            printf("OK RELEASE_ALL released=%d\n", rel);
+            fflush(stdout);
+        } else if (strncmp(line, "NOACK ", 6) == 0 && parse_one_uint(line + 6, &code)) {
+            st.noack = code ? 1 : 0;
+            printf("OK NOACK=%d\n", st.noack);
+            fflush(stdout);
+        } else if (strcmp(line, "QUIT") == 0) {
+            int rel = release_all_inputs(&st);
+            printf("OK QUIT released=%d\n", rel);
+            fflush(stdout);
+            break;
         } else {
             if (!st.noack) {
                 printf("ERR unknown_command\n");
