@@ -27,11 +27,15 @@ final class NativeBridgeInjector implements InputInjectorInterface
     private array $lastResponses = [];
 
     private bool $supportsMoveAbs = true;
+    private readonly bool $useNoAck;
+    private bool $noAckActive = false;
 
     public function __construct(
         private readonly string $binaryPath,
         private readonly bool $dryRun = true,
+        ?bool $noAck = null,
     ) {
+        $this->useNoAck = $noAck ?? !$this->dryRun;
     }
 
     public function driverName(): string
@@ -73,13 +77,13 @@ final class NativeBridgeInjector implements InputInjectorInterface
         if ($cmd === null) {
             return;
         }
-        $this->sendCommand($cmd);
+        $this->sendCommand($cmd, expectReply: $event->kind === InputEventKind::ReleaseAll);
     }
 
     public function releaseAll(): void
     {
         if (is_resource($this->proc)) {
-            $this->sendCommand('RELEASE_ALL');
+            $this->sendCommand('RELEASE_ALL', expectReply: true);
         }
     }
 
@@ -91,8 +95,14 @@ final class NativeBridgeInjector implements InputInjectorInterface
         return $this->lastResponses;
     }
 
+    public function isNoAckActive(): bool
+    {
+        return $this->noAckActive;
+    }
+
     public function close(): void
     {
+        $this->noAckActive = false;
         if (!is_resource($this->proc)) {
             return;
         }
@@ -108,11 +118,23 @@ final class NativeBridgeInjector implements InputInjectorInterface
         $this->proc = null;
     }
 
-    private function sendCommand(string $line): void
+    private function sendCommand(string $line, bool $expectReply = true): void
     {
         $this->ensureStarted();
-        fwrite($this->pipes[0], $line . "\n");
-        fflush($this->pipes[0]);
+        $written = @fwrite($this->pipes[0], $line . "\n");
+        if ($written === false) {
+            $this->close();
+            if (!$expectReply && $this->noAckActive) {
+                return;
+            }
+            throw new RuntimeException("Failed writing command '{$line}' to native HID bridge.");
+        }
+        @fflush($this->pipes[0]);
+
+        if ($this->noAckActive && !$expectReply) {
+            return;
+        }
+
         $reply = fgets($this->pipes[1]);
         if (!is_string($reply)) {
             throw new RuntimeException('Native HID bridge closed stdout unexpectedly.');
@@ -168,5 +190,13 @@ final class NativeBridgeInjector implements InputInjectorInterface
         }
         $this->proc = $proc;
         $this->pipes = $pipes;
+        $this->noAckActive = false;
+
+        if ($this->useNoAck) {
+            @fwrite($pipes[0], "NOACK 1\n");
+            @fflush($pipes[0]);
+            $ack = trim((string) fgets($pipes[1]));
+            $this->noAckActive = ($ack === 'OK NOACK=1');
+        }
     }
 }

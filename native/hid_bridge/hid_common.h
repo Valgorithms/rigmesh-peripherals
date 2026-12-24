@@ -15,6 +15,7 @@ typedef struct rm_hid_state {
     uint8_t gamepads[RM_MAX_GAMEPADS];
     int dry_run;
     int self_test;
+    int noack;
 } rm_hid_state_t;
 
 static inline void rm_state_init(rm_hid_state_t *st, int dry_run, int self_test) {

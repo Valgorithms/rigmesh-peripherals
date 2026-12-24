@@ -115,6 +115,9 @@ final class PeripheralServer
                 $this->handleDatagram($payload, $peerId, NetworkScope::WanDirect);
             },
             enableStunResponder: $enableStunResponder,
+            datagramBatchHandler: function (array $batch): void {
+                $this->handleDatagramBatch($batch, NetworkScope::WanDirect);
+            },
         );
         $addr = $server->listen($uri);
         $this->udpServer = $server;
@@ -177,6 +180,58 @@ final class PeripheralServer
         $result = $this->processEvent($remotePeerId, $event, $networkScope);
 
         return $result['accepted'];
+    }
+
+    /**
+     * Decode and process a batch of encrypted UDP datagrams while coalescing consecutive
+     * pointer moves from the same peer (latest-wins for abs, summed delta for rel) without
+     * ever reordering across discrete events (clicks, keys, wheel, gamepad, release-all).
+     *
+     * @param list<array{payload: string, peer_id: string}> $datagrams
+     */
+    public function handleDatagramBatch(array $datagrams, NetworkScope $networkScope = NetworkScope::WanDirect): int
+    {
+        /** @var list<array{peer_id: string, event: HidEvent}> $coalesced */
+        $coalesced = [];
+
+        foreach ($datagrams as $item) {
+            try {
+                $event = InputPacketCodec::decode($item['payload']);
+            } catch (Throwable) {
+                continue;
+            }
+            $peerId = $item['peer_id'];
+            $lastIdx = count($coalesced) - 1;
+            if ($lastIdx >= 0 && $coalesced[$lastIdx]['peer_id'] === $peerId) {
+                $prev = $coalesced[$lastIdx]['event'];
+                if ($prev->kind === InputEventKind::PointerMoveAbs && $event->kind === InputEventKind::PointerMoveAbs) {
+                    if ($event->seq >= $prev->seq || $event->seq === 0 || $prev->seq === 0) {
+                        $coalesced[$lastIdx]['event'] = $event;
+                    }
+                    continue;
+                }
+                if ($prev->kind === InputEventKind::PointerMoveRel && $event->kind === InputEventKind::PointerMoveRel) {
+                    $coalesced[$lastIdx]['event'] = new HidEvent(
+                        seq: max($prev->seq, $event->seq),
+                        timestampUs: max($prev->timestampUs, $event->timestampUs),
+                        kind: InputEventKind::PointerMoveRel,
+                        dx: max(-2000, min(2000, $prev->dx + $event->dx)),
+                        dy: max(-2000, min(2000, $prev->dy + $event->dy)),
+                    );
+                    continue;
+                }
+            }
+            $coalesced[] = ['peer_id' => $peerId, 'event' => $event];
+        }
+
+        $accepted = 0;
+        foreach ($coalesced as $entry) {
+            if ($this->processEvent($entry['peer_id'], $entry['event'], $networkScope)['accepted']) {
+                $accepted++;
+            }
+        }
+
+        return $accepted;
     }
 
     public function handleFrame(Frame $frame, string $remotePeerId, NetworkScope $networkScope = NetworkScope::Lan): Frame

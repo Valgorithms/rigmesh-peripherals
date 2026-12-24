@@ -334,4 +334,97 @@ final class PeripheralsTest extends TestCase
             $injector->close();
         }
     }
+
+    public function testHandleDatagramBatchCoalescesPointerMovesWithoutReordering(): void
+    {
+        $hostId = DeviceIdentity::generate();
+        $ownerId = DeviceIdentity::generate();
+        $injector = new VirtualInputInjector();
+        $trust = new TrustStore();
+        $trust->trust($ownerId->publicKey, 'owner', [
+            CapabilityScope::InputPointer,
+            CapabilityScope::InputKeyboard,
+        ]);
+        $policy = new SharePolicy(
+            networkEnabled: true,
+            enabledScopes: [CapabilityScope::InputPointer, CapabilityScope::InputKeyboard],
+            wanEnabled: true,
+        );
+        $server = new PeripheralServer($injector, $policy, $trust, localPeerId: $hostId->peerId);
+
+        $batch = [];
+        for ($i = 1; $i <= 20; $i++) {
+            $batch[] = [
+                'peer_id' => $ownerId->peerId,
+                'payload' => InputPacketCodec::encode(new HidEvent($i, $i * 10, InputEventKind::PointerMoveAbs, dx: $i * 100, dy: $i * 200)),
+            ];
+        }
+        $batch[] = [
+            'peer_id' => $ownerId->peerId,
+            'payload' => InputPacketCodec::encode(new HidEvent(21, 210, InputEventKind::PointerButton, code: 0, pressed: true)),
+        ];
+        $batch[] = [
+            'peer_id' => $ownerId->peerId,
+            'payload' => InputPacketCodec::encode(new HidEvent(22, 220, InputEventKind::PointerMoveRel, dx: 5, dy: -3)),
+        ];
+        $batch[] = [
+            'peer_id' => $ownerId->peerId,
+            'payload' => InputPacketCodec::encode(new HidEvent(23, 230, InputEventKind::PointerMoveRel, dx: 7, dy: 10)),
+        ];
+        $batch[] = [
+            'peer_id' => $ownerId->peerId,
+            'payload' => InputPacketCodec::encode(new HidEvent(24, 240, InputEventKind::PointerButton, code: 0, pressed: false)),
+        ];
+
+        $accepted = $server->handleDatagramBatch($batch, NetworkScope::WanDirect);
+        self::assertSame(4, $accepted);
+
+        $events = $injector->injectedEvents();
+        self::assertCount(4, $events);
+        self::assertSame(InputEventKind::PointerMoveAbs, $events[0]->kind);
+        self::assertSame(2000, $events[0]->dx);
+        self::assertSame(4000, $events[0]->dy);
+        self::assertSame(InputEventKind::PointerButton, $events[1]->kind);
+        self::assertTrue($events[1]->pressed);
+        self::assertSame(InputEventKind::PointerMoveRel, $events[2]->kind);
+        self::assertSame(12, $events[2]->dx);
+        self::assertSame(7, $events[2]->dy);
+        self::assertSame(InputEventKind::PointerButton, $events[3]->kind);
+        self::assertFalse($events[3]->pressed);
+    }
+
+    public function testNativeBridgeInjectorNoAckMode(): void
+    {
+        $root = dirname(__DIR__);
+        $candidates = [
+            $root . '/native/hid_bridge/build/rigmesh_hid_bridge',
+            $root . '/native/hid_bridge/build/Release/rigmesh_hid_bridge.exe',
+            $root . '/native/hid_bridge/build/rigmesh_hid_bridge.exe',
+        ];
+        $bin = null;
+        foreach ($candidates as $c) {
+            if (is_file($c)) {
+                $bin = $c;
+                break;
+            }
+        }
+        if ($bin === null) {
+            self::markTestSkipped('Native rigmesh_hid_bridge binary not built in this job.');
+        }
+
+        $injector = new NativeBridgeInjector($bin, dryRun: true, noAck: true);
+        try {
+            for ($i = 0; $i < 100; $i++) {
+                $injector->inject(new HidEvent($i + 1, ($i + 1) * 10, InputEventKind::PointerMoveAbs, dx: $i * 500, dy: $i * 400));
+            }
+            self::assertTrue($injector->isNoAckActive());
+            $injector->inject(new HidEvent(101, 1010, InputEventKind::KeyDown, code: 0x04, pressed: true));
+            $injector->inject(new HidEvent(102, 1020, InputEventKind::PointerButton, code: 0, pressed: true));
+            $injector->releaseAll();
+            $responses = $injector->lastResponses();
+            self::assertSame(['OK RELEASE_ALL released=2'], $responses);
+        } finally {
+            $injector->close();
+        }
+    }
 }
