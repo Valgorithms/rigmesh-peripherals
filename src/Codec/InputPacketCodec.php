@@ -30,6 +30,17 @@ final class InputPacketCodec
         'release_all' => 8,
     ];
 
+    private const array BYTE_TO_KIND = [
+        1 => InputEventKind::PointerMoveRel,
+        2 => InputEventKind::PointerMoveAbs,
+        3 => InputEventKind::PointerButton,
+        4 => InputEventKind::PointerWheel,
+        5 => InputEventKind::KeyDown,
+        6 => InputEventKind::KeyUp,
+        7 => InputEventKind::GamepadState,
+        8 => InputEventKind::ReleaseAll,
+    ];
+
     public static function encode(HidEvent $event): string
     {
         $kindByte = self::KIND_TO_BYTE[$event->kind->value] ?? null;
@@ -37,30 +48,31 @@ final class InputPacketCodec
             throw new InvalidArgumentException("Event kind '{$event->kind->value}' cannot be sent as a raw UDP datagram.");
         }
 
-        $axes = array_slice(array_pad(array_map('intval', $event->axes), 6, 0), 0, 6);
+        $axes = $event->axes;
 
-        return self::MAGIC
-            . pack(
-                'CCJJnCCNNnnnnnnnn',
-                self::VERSION,
-                $kindByte,
-                $event->seq,
-                $event->timestampUs,
-                $event->code & 0xFFFF,
-                $event->pressed ? 1 : 0,
-                $event->gamepadSlot & 0xFF,
-                $event->dx & 0xFFFFFFFF,
-                $event->dy & 0xFFFFFFFF,
-                $event->wheelX & 0xFFFF,
-                $event->wheelY & 0xFFFF,
-                ($event->gamepadButtons >> 16) & 0xFFFF,
-                $event->gamepadButtons & 0xFFFF,
-                $axes[0] & 0xFFFF,
-                $axes[1] & 0xFFFF,
-                $axes[2] & 0xFFFF,
-                $axes[3] & 0xFFFF,
-            )
-            . pack('nn', $axes[4] & 0xFFFF, $axes[5] & 0xFFFF);
+        return pack(
+            'a4CCJJnCCNNnnnnnnnnnn',
+            self::MAGIC,
+            self::VERSION,
+            $kindByte,
+            $event->seq,
+            $event->timestampUs,
+            $event->code & 0xFFFF,
+            $event->pressed ? 1 : 0,
+            $event->gamepadSlot & 0xFF,
+            $event->dx & 0xFFFFFFFF,
+            $event->dy & 0xFFFFFFFF,
+            $event->wheelX & 0xFFFF,
+            $event->wheelY & 0xFFFF,
+            ($event->gamepadButtons >> 16) & 0xFFFF,
+            $event->gamepadButtons & 0xFFFF,
+            ((int) ($axes[0] ?? 0)) & 0xFFFF,
+            ((int) ($axes[1] ?? 0)) & 0xFFFF,
+            ((int) ($axes[2] ?? 0)) & 0xFFFF,
+            ((int) ($axes[3] ?? 0)) & 0xFFFF,
+            ((int) ($axes[4] ?? 0)) & 0xFFFF,
+            ((int) ($axes[5] ?? 0)) & 0xFFFF,
+        );
     }
 
     public static function decode(string $packet): HidEvent
@@ -68,25 +80,24 @@ final class InputPacketCodec
         if (strlen($packet) !== self::PACKET_BYTES) {
             throw new RuntimeException('Invalid RMHI datagram length: expected ' . self::PACKET_BYTES . ' bytes, got ' . strlen($packet) . '.');
         }
-        if (substr($packet, 0, 4) !== self::MAGIC) {
+        if (!str_starts_with($packet, self::MAGIC)) {
             throw new RuntimeException('Invalid RMHI datagram magic.');
         }
 
         /** @var array<string, int> $u */
         $u = unpack(
             'Cver/Ckind/Jseq/Jts/ncode/Cpressed/Cslot/Ndx/Ndy/nwx/nwy/nbtn_hi/nbtn_lo/na0/na1/na2/na3/na4/na5',
-            substr($packet, 4),
+            $packet,
+            4,
         );
         if ($u['ver'] !== self::VERSION) {
             throw new RuntimeException("Unsupported RMHI version: {$u['ver']}");
         }
 
-        $kindMap = array_flip(self::KIND_TO_BYTE);
-        $kindVal = $kindMap[$u['kind']] ?? null;
-        if ($kindVal === null) {
+        $kind = self::BYTE_TO_KIND[$u['kind']] ?? null;
+        if ($kind === null) {
             throw new RuntimeException("Unknown RMHI event kind byte: {$u['kind']}");
         }
-        $kind = InputEventKind::from($kindVal);
 
         $gamepadButtons = (($u['btn_hi'] & 0xFFFF) << 16) | ($u['btn_lo'] & 0xFFFF);
 
